@@ -5,10 +5,11 @@ import shutil
 import json
 import matplotlib.pyplot as plt
 import seaborn as sns
-from engine import PublicHealthMLEngine
+from engine import GeneralRAGEngine
+import pypdf
 
 # Config
-st.set_page_config(page_title="Dataset Intelligence Dashboard", layout="wide", page_icon="🛡️")
+st.set_page_config(page_title="AI Powered RAG Framework", layout="wide", page_icon="🛡️")
 DATA_DIR, STORAGE_DIR = "./data", "./storage"
 
 for d in [DATA_DIR, STORAGE_DIR]:
@@ -17,107 +18,89 @@ for d in [DATA_DIR, STORAGE_DIR]:
 
 @st.cache_resource
 def get_engine():
-    e = PublicHealthMLEngine()
+    e = GeneralRAGEngine()
     e.load()
     return e
 
 
-def parse_viz(text):
+def extract_pdf_text(file):
     try:
-        if "```json" in text:
-            return json.loads(text.split("```json")[1].split("```")[0].strip())
-    except:
-        return None
-    return None
+        reader = pypdf.PdfReader(file)
+        text = ""
+        for page in reader.pages:
+            text += page.extract_text() + "\n"
+        return text
+    except Exception as e:
+        return f"Error reading PDF: {e}"
 
 
 def main():
-    st.title("AI Powered RAG Framework - Easy Retrieval!")
+    st.title("🛡️ AI Powered RAG Framework - Easy Retrieval!")
     engine = get_engine()
 
     with st.sidebar:
-        st.header("Settings")
-        mode = st.radio("Navigation", ["Data Analysis", "Upload & Process"])
+        st.header("Control Panel")
+        mode = st.radio("Navigation", ["Intelligence Analysis", "Knowledge Hub"])
         st.divider()
-        show_viz = st.toggle("Enable Visual Analytics", value=True)
-        st.divider()
-        if engine.full_data is not None:
-            st.success("Database: Active")
+        if engine.corpus:
+            st.success(f"System Ready: {len(engine.corpus)} Data Chunks Sync'd")
         else:
-            st.warning("Database: Offline")
+            st.warning("System Status: Awaiting Data Sync")
 
-    if mode == "Data Analysis":
-        if engine.full_data is None:
-            st.info("👋 Welcome. Please navigate to 'Upload & Process' to synchronize your healthcare datasets.")
+    if mode == "Intelligence Analysis":
+        if not engine.corpus:
+            st.info("👋 Welcome. Please navigate to 'Knowledge Hub' to synchronize your CSV, PDF, or TXT data sources.")
         else:
-            query = st.text_input("Consult Intelligence Engine:", placeholder="e.g. Compare total deaths by WHO Region")
+            query = st.text_input("Consult RAG Framework:",
+                                  placeholder="e.g., 'Countries whose WHO region is South-East Asia' or 'Summarize the PDF'...")
 
-            if st.button("Run Intelligence Analysis") and query:
-                with st.spinner("Analyzing dataset..."):
+            if st.button("Generate Intelligence Output") and query:
+                with st.spinner("Executing multi-record query..."):
                     ans, sources = engine.generate_response(query)
-                    viz_data = parse_viz(ans)
-                    clean_text = ans.split("```json")[0].strip()
-
-                    if show_viz and viz_data:
-                        col1, col2 = st.columns([1, 1.4])
-                        with col1:
-                            st.markdown("### 🤖 Clinical Analysis")
-                            st.info(clean_text)
-                        with col2:
-                            st.markdown("### 📊 Automated Visualization")
-                            key = viz_data.get("data_key")
-                            v_type = viz_data.get("type", "bar")
-
-                            if key in engine.full_data.columns:
-                                fig, ax = plt.subplots(figsize=(10, 6))
-                                # Get top 12 categories for clarity
-                                data = engine.full_data[key].value_counts().head(12)
-
-                                if v_type == "pie":
-                                    ax.pie(data, labels=data.index, autopct='%1.1f%%', startangle=140,
-                                           colors=sns.color_palette("viridis", len(data)))
-                                else:
-                                    sns.barplot(x=data.index, y=data.values, ax=ax, palette="magma")
-                                    plt.xticks(rotation=45, ha='right')
-
-                                ax.set_title(f"Global Distribution: {key}", fontsize=14, pad=15)
-                                st.pyplot(fig)
-                            else:
-                                st.error(f"Visualization metadata error: Key '{key}' not found.")
-                    else:
-                        st.markdown("### 🤖 Clinical Analysis")
-                        st.info(clean_ans if 'clean_ans' in locals() else clean_text)
+                    st.markdown("### 🤖 Engine Response")
+                    st.info(ans)
 
                     if sources:
-                        with st.expander("Grounded Evidence (Raw Dataset Samples)"):
+                        with st.expander("Contextual Proofs (Retrieved Chunks)"):
                             for s in sources:
-                                st.markdown(f"**Source File: {s['source']}**")
-                                st.code(s['text'])
+                                st.markdown(f"**Source: {s['source']}**")
+                                st.code(s['text'][:600] + "...")
 
-    elif mode == "Upload & Process":
-        st.header("Knowledge Management")
-        uploaded_files = st.file_uploader("Upload Healthcare Datasets (CSV)", accept_multiple_files=True)
-        if st.button("🚀 Synchronize & Map Database") and uploaded_files:
+    elif mode == "Knowledge Hub":
+        st.header("Knowledge Base Synchronization")
+        uploaded_files = st.file_uploader("Upload Data Sources (CSV, PDF, TXT)", type=["csv", "pdf", "txt"],
+                                          accept_multiple_files=True)
+
+        if st.button("🚀 Synchronize Framework Assets") and uploaded_files:
             docs, names, dfs = [], [], []
             for f in uploaded_files:
                 if f.name.endswith('.csv'):
                     df = pd.read_csv(f)
                     dfs.append(df)
-                    # Convert everything to string for indexing but keep original for processing
                     df_str = df.astype(str)
                     for _, row in df_str.iterrows():
                         docs.append(" | ".join([f"{c}: {v}" for c, v in row.to_dict().items()]))
                         names.append(f.name)
+                elif f.name.endswith('.pdf'):
+                    text = extract_pdf_text(f)
+                    chunks = [text[i:i + 1500] for i in range(0, len(text), 1500)]
+                    docs.extend(chunks)
+                    names.extend([f.name] * len(chunks))
+                elif f.name.endswith('.txt'):
+                    text = f.read().decode('utf-8')
+                    chunks = [text[i:i + 1500] for i in range(0, len(text), 1500)]
+                    docs.extend(chunks)
+                    names.extend([f.name] * len(chunks))
 
-            if dfs:
-                full_df = pd.concat(dfs)
-                with st.spinner("Mapping records for reasoning..."):
+            if docs:
+                full_df = pd.concat(dfs) if dfs else None
+                with st.spinner("Encoding framework assets..."):
                     engine.fit(docs, names, df_context=full_df)
                     st.cache_resource.clear()
-                    st.success("Synchronization complete.")
+                    st.success("Framework synchronization complete.")
                     st.rerun()
 
-        if st.button("🗑️ Reset All Training Data"):
+        if st.button("🗑️ Purge Framework Memory"):
             shutil.rmtree(DATA_DIR, ignore_errors=True)
             shutil.rmtree(STORAGE_DIR, ignore_errors=True)
             st.cache_resource.clear()
