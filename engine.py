@@ -4,7 +4,7 @@ import re
 import json
 import numpy as np
 import pandas as pd
-import google.generativeai as genai
+from groq import Groq
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -19,19 +19,18 @@ class PublicHealthMLEngine:
             stop_words=None
         )
 
-        genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel('gemini-2.5-flash-preview-09-2025')
+        self.client = Groq(api_key=api_key)
+        self.model_name = "llama-3.3-70b-versatile"
 
         self.corpus = []
         self.metadata = []
         self.matrix = None
         self.global_stats = {}
+        self.full_data = None
 
     def generate_global_stats(self, df: pd.DataFrame):
-        """
-        Calculates frequencies and averages, storing them as a dictionary
-        for both the LLM and the Visualization engine.
-        """
+        """Generates a deep statistical profile of the uploaded dataset."""
+        self.full_data = df
         stats_dict = {
             "total_population": len(df),
             "categorical": {},
@@ -40,10 +39,8 @@ class PublicHealthMLEngine:
 
         for col in df.columns:
             col_name = col.strip().lower()
-
             if df[col].dtype == object or df[col].dtype.name == 'category':
                 stats_dict["categorical"][col_name] = df[col].value_counts().to_dict()
-
             elif df[col].dtype in [np.int64, np.float64]:
                 unique_vals = set(df[col].dropna().unique())
                 if unique_vals.issubset({0, 1}):
@@ -55,9 +52,9 @@ class PublicHealthMLEngine:
                     stats_dict["numerical"][col_name] = {
                         "average": float(df[col].mean()),
                         "max": float(df[col].max()),
-                        "min": float(df[col].min())
+                        "min": float(df[col].min()),
+                        "raw_data": df[col].dropna().tolist()[:500]  # Sample for histograms
                     }
-
         self.global_stats = stats_dict
 
     def fit(self, documents: list, filenames: list, df_context: pd.DataFrame = None):
@@ -78,7 +75,8 @@ class PublicHealthMLEngine:
                 "c": self.corpus,
                 "m": self.metadata,
                 "mx": self.matrix,
-                "gs": self.global_stats
+                "gs": self.global_stats,
+                "fd": self.full_data
             }, f)
 
     def load(self):
@@ -92,6 +90,7 @@ class PublicHealthMLEngine:
                     self.metadata = data["m"]
                     self.matrix = data["mx"]
                     self.global_stats = data.get("gs", {})
+                    self.full_data = data.get("fd", None)
                 return True
             except:
                 return False
@@ -117,17 +116,10 @@ class PublicHealthMLEngine:
     def generate_response(self, query: str):
         context = self.retrieve(query)
         context_str = "\n".join([f"[{c['source']}]: {c['text']}" for c in context])
+        stats_summary = json.dumps(self.global_stats, indent=2, default=str)
 
-        # Convert stats dict to readable string for prompt
-        stats_summary = json.dumps(self.global_stats, indent=2)
-
-        prompt = f"""
-        INSTRUCTION: Answer the query directly.
-        If the user asks for a comparison, count, or distribution that can be visualized, 
-        you MUST include a JSON block at the end of your response following this schema:
-        ```json
-        {{"visualize": true, "type": "bar|pie", "data_key": "column_name"}}
-        ```
+        system_prompt = f"""
+        You are an Advanced Public Health Data Architect.
 
         GLOBAL DATASET AGGREGATES:
         {stats_summary}
@@ -135,11 +127,30 @@ class PublicHealthMLEngine:
         LOCAL EVIDENCE:
         {context_str}
 
-        QUERY: {query}
+        INSTRUCTIONS:
+        1. Answer queries directly using Global Aggregates for totals.
+        2. Use Local Evidence for specific row-level data.
+        3. Determine if a visualization would help. If so, append a JSON block at the end.
+        4. Choose the best chart type: 
+           - 'bar' for categories.
+           - 'pie' for proportions.
+           - 'hist' for numeric distributions.
+           - 'scatter' for comparing two numeric columns.
+           - 'line' for trends.
+
+        JSON SCHEMA:
+        ```json
+        {{"visualize": true, "type": "bar|pie|hist|scatter|line", "data_key": "column1", "secondary_key": "column2_optional"}}
+        ```
         """
 
         try:
-            res = self.model.generate_content(prompt)
-            return res.text, context
+            completion = self.client.chat.completions.create(
+                model=self.model_name,
+                messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": query}],
+                temperature=0.1,
+                max_tokens=1024
+            )
+            return completion.choices[0].message.content, context
         except Exception as e:
             return f"Error: {str(e)}", []

@@ -8,9 +8,9 @@ import seaborn as sns
 from engine import PublicHealthMLEngine
 
 # Config
-st.set_page_config(page_title="Public Health ML-RAG Visualizer", layout="wide", page_icon="📊")
+st.set_page_config(page_title="Public Health AI-RAG", layout="wide", page_icon="📈")
 DATA_DIR, STORAGE_DIR = "./data", "./storage"
-API_KEY = "AIzaSyD-aAbQptjo0n5s7jivB_bBfoP6UsKvwpY"
+GROQ_API_KEY = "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"
 
 for d in [DATA_DIR, STORAGE_DIR]:
     if not os.path.exists(d): os.makedirs(d)
@@ -18,13 +18,12 @@ for d in [DATA_DIR, STORAGE_DIR]:
 
 @st.cache_resource
 def get_engine():
-    e = PublicHealthMLEngine(api_key=API_KEY)
+    e = PublicHealthMLEngine(api_key=GROQ_API_KEY)
     e.load()
     return e
 
 
 def parse_viz_request(text):
-    """Detects if the AI response contains a visualization request."""
     try:
         if "```json" in text:
             json_str = text.split("```json")[1].split("```")[0].strip()
@@ -34,83 +33,116 @@ def parse_viz_request(text):
     return None
 
 
+def render_chart(viz_config, engine):
+    """High-fidelity multi-library chart renderer."""
+    key = viz_config.get("data_key", "").lower()
+    sec_key = viz_config.get("secondary_key", "").lower()
+    v_type = viz_config.get("type", "bar")
+
+    fig, ax = plt.subplots(figsize=(10, 6))
+    plt.xticks(rotation=45)
+
+    if v_type == "bar" or v_type == "pie":
+        stats = engine.global_stats.get("categorical", {}).get(key)
+        if stats:
+            labels, values = list(stats.keys()), list(stats.values())
+            if v_type == "pie":
+                ax.pie(values, labels=labels, autopct='%1.1f%%', startangle=140, colors=sns.color_palette("pastel"))
+            else:
+                sns.barplot(x=labels, y=values, ax=ax, palette="viridis")
+            ax.set_title(f"Comparison: {key.upper()}")
+            return fig
+
+    elif v_type == "hist":
+        if engine.full_data is not None and key in engine.full_data.columns:
+            sns.histplot(engine.full_data[key], kde=True, ax=ax, color="skyblue")
+            ax.set_title(f"Distribution of {key.upper()}")
+            return fig
+
+    elif v_type == "scatter":
+        if engine.full_data is not None and key in engine.full_data.columns and sec_key in engine.full_data.columns:
+            sns.scatterplot(data=engine.full_data, x=key, y=sec_key, ax=ax,
+                            hue="stroke" if "stroke" in engine.full_data.columns else None)
+            ax.set_title(f"Correlation: {key.upper()} vs {sec_key.upper()}")
+            return fig
+
+    elif v_type == "line":
+        if engine.full_data is not None and key in engine.full_data.columns:
+            sns.lineplot(data=engine.full_data, x=engine.full_data.index, y=key, ax=ax)
+            ax.set_title(f"Trend: {key.upper()} Progression")
+            return fig
+
+    return None
+
+
 def main():
-    st.title("🛡️ AI-Powered RAG & Visualization Framework")
+    st.title("🛡️ Advanced Public Health Intelligence")
     engine = get_engine()
 
     with st.sidebar:
+        st.header("🎛️ App Controls")
         mode = st.radio("Navigation", ["Intelligence Portal", "Knowledge Management"])
         st.divider()
+
+        # New Visual toggle feature
+        enable_viz = st.toggle("🎨 Enable Visual Analytics", value=True)
+
+        st.divider()
         if engine.matrix is not None:
-            st.success(f"System Ready: {len(engine.corpus)} Records")
-            st.info("Visual Analytics Core: ACTIVE")
+            st.success(f"Index Ready: {len(engine.corpus)} Rows")
+            st.info(f"Loaded Features: {engine.matrix.shape[1]}")
         else:
-            st.warning("System Idle: No Data")
+            st.warning("Index Offline")
 
     if mode == "Intelligence Portal":
         if engine.matrix is None:
-            st.info("Please upload data in 'Knowledge Management' to start.")
+            st.info("Please upload data in 'Knowledge Management' to begin.")
         else:
-            q = st.text_input("Consult Health Data:", placeholder="e.g. compare male and female count")
-            if st.button("Generate Analysis & Charts") and q:
-                with st.spinner("Analyzing data and generating visuals..."):
+            q = st.text_input("Consult Dataset:", placeholder="e.g. show a scatter plot of bmi vs avg_glucose_level")
+
+            # Dynamic Record Counting in Button Message
+            total_records = len(engine.corpus)
+            btn_label = f"Generate Comprehensive Analysis ({total_records} records)"
+
+            if st.button(btn_label) and q:
+                with st.spinner(f"Analyzing {total_records} records..."):
                     ans, sources = engine.generate_response(q)
-
-                    # Layout with columns if visualization is needed
                     viz_config = parse_viz_request(ans)
-
                     clean_ans = ans.split("```json")[0].strip()
 
-                    if viz_config and viz_config.get("visualize"):
-                        col1, col2 = st.columns([1, 1])
-                        with col1:
-                            st.markdown("### 🤖 Clinical Analysis")
+                    if enable_viz and viz_config and viz_config.get("visualize"):
+                        c1, c2 = st.columns([1, 1.2])
+                        with c1:
+                            st.markdown("### 🤖 Clinical Summary")
                             st.info(clean_ans)
-                        with col2:
-                            st.markdown("### 📊 Data Visualization")
-                            key = viz_config.get("data_key", "").lower()
-                            viz_type = viz_config.get("type", "bar")
-
-                            stats = engine.global_stats.get("categorical", {}).get(key)
-                            if stats:
-                                fig, ax = plt.subplots(figsize=(8, 5))
-                                labels = list(stats.keys())
-                                values = list(stats.values())
-
-                                if viz_type == "pie":
-                                    ax.pie(values, labels=labels, autopct='%1.1f%%', startangle=140,
-                                           colors=sns.color_palette("viridis"))
-                                    ax.set_title(f"Distribution of {key.upper()}")
-                                else:
-                                    sns.barplot(x=labels, y=values, ax=ax, palette="magma")
-                                    ax.set_title(f"Comparison of {key.upper()} Counts")
-                                    ax.set_ylabel("Number of Patients")
-
+                        with c2:
+                            st.markdown("### 📊 Dataset Visualization")
+                            fig = render_chart(viz_config, engine)
+                            if fig:
                                 st.pyplot(fig)
                             else:
-                                st.warning(f"Metadata for '{key}' not found in current index.")
+                                st.warning("Selected columns or data types don't support this chart.")
                     else:
-                        st.markdown("### 🤖 Clinical Analysis")
+                        st.markdown("### 🤖 Clinical Summary")
                         st.info(clean_ans)
 
                     if sources:
-                        with st.expander("Supporting Records"):
+                        with st.expander("Evidence Sources"):
                             for s in sources:
                                 st.write(f"Source: {s['source']} | Score: {s['score']:.2f}")
                                 st.code(s['text'])
 
     elif mode == "Knowledge Management":
         st.header("📂 Data Ingestion")
-        files = st.file_uploader("Upload CSVs", accept_multiple_files=True)
-        if st.button("🚀 Process & Map Visuals") and files:
+        files = st.file_uploader("Upload CSV/TXT", accept_multiple_files=True)
+        if st.button("🚀 Process Full Dataset") and files:
             docs, names, all_dfs = [], [], []
             for f in files:
                 if f.name.endswith('.csv'):
                     df = pd.read_csv(f)
                     all_dfs.append(df)
-                    df_clean = df.copy()
-                    df_clean.columns = [str(c).lower().strip() for c in df_clean.columns]
-                    for _, row in df_clean.iterrows():
+                    df.columns = [str(c).lower().strip() for c in df.columns]
+                    for _, row in df.iterrows():
                         docs.append(" | ".join([f"{c}: {v}" for c, v in row.items()]))
                         names.append(f.name)
                 else:
@@ -119,10 +151,10 @@ def main():
 
             if all_dfs:
                 full_df = pd.concat(all_dfs)
-                with st.spinner("Analyzing and mapping visuals..."):
+                with st.spinner(f"Synchronizing {len(full_df)} records..."):
                     engine.fit(docs, names, df_context=full_df)
                     st.cache_resource.clear()
-                    st.success("Training complete. Visual analytics are synchronized.")
+                    st.success("Training complete. System is now fully data-aware.")
                     st.rerun()
 
         if st.button("🗑️ Reset System"):
