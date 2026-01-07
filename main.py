@@ -8,9 +8,8 @@ import seaborn as sns
 from engine import PublicHealthMLEngine
 
 # Config
-st.set_page_config(page_title="Public Health AI-RAG", layout="wide", page_icon="📈")
+st.set_page_config(page_title="Dataset Intelligence Dashboard", layout="wide", page_icon="🛡️")
 DATA_DIR, STORAGE_DIR = "./data", "./storage"
-GROQ_API_KEY = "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"
 
 for d in [DATA_DIR, STORAGE_DIR]:
     if not os.path.exists(d): os.makedirs(d)
@@ -18,146 +17,107 @@ for d in [DATA_DIR, STORAGE_DIR]:
 
 @st.cache_resource
 def get_engine():
-    e = PublicHealthMLEngine(api_key=GROQ_API_KEY)
+    e = PublicHealthMLEngine()
     e.load()
     return e
 
 
-def parse_viz_request(text):
+def parse_viz(text):
     try:
         if "```json" in text:
-            json_str = text.split("```json")[1].split("```")[0].strip()
-            return json.loads(json_str)
+            return json.loads(text.split("```json")[1].split("```")[0].strip())
     except:
         return None
     return None
 
 
-def render_chart(viz_config, engine):
-    """High-fidelity multi-library chart renderer."""
-    key = viz_config.get("data_key", "").lower()
-    sec_key = viz_config.get("secondary_key", "").lower()
-    v_type = viz_config.get("type", "bar")
-
-    fig, ax = plt.subplots(figsize=(10, 6))
-    plt.xticks(rotation=45)
-
-    if v_type == "bar" or v_type == "pie":
-        stats = engine.global_stats.get("categorical", {}).get(key)
-        if stats:
-            labels, values = list(stats.keys()), list(stats.values())
-            if v_type == "pie":
-                ax.pie(values, labels=labels, autopct='%1.1f%%', startangle=140, colors=sns.color_palette("pastel"))
-            else:
-                sns.barplot(x=labels, y=values, ax=ax, palette="viridis")
-            ax.set_title(f"Comparison: {key.upper()}")
-            return fig
-
-    elif v_type == "hist":
-        if engine.full_data is not None and key in engine.full_data.columns:
-            sns.histplot(engine.full_data[key], kde=True, ax=ax, color="skyblue")
-            ax.set_title(f"Distribution of {key.upper()}")
-            return fig
-
-    elif v_type == "scatter":
-        if engine.full_data is not None and key in engine.full_data.columns and sec_key in engine.full_data.columns:
-            sns.scatterplot(data=engine.full_data, x=key, y=sec_key, ax=ax,
-                            hue="stroke" if "stroke" in engine.full_data.columns else None)
-            ax.set_title(f"Correlation: {key.upper()} vs {sec_key.upper()}")
-            return fig
-
-    elif v_type == "line":
-        if engine.full_data is not None and key in engine.full_data.columns:
-            sns.lineplot(data=engine.full_data, x=engine.full_data.index, y=key, ax=ax)
-            ax.set_title(f"Trend: {key.upper()} Progression")
-            return fig
-
-    return None
-
-
 def main():
-    st.title("🛡️ Advanced Public Health Intelligence")
+    st.title("AI Powered RAG Framework - Easy Retrieval!")
     engine = get_engine()
 
     with st.sidebar:
-        st.header("🎛️ App Controls")
-        mode = st.radio("Navigation", ["Intelligence Portal", "Knowledge Management"])
+        st.header("Settings")
+        mode = st.radio("Navigation", ["Data Analysis", "Upload & Process"])
         st.divider()
-
-        # New Visual toggle feature
-        enable_viz = st.toggle("🎨 Enable Visual Analytics", value=True)
-
+        show_viz = st.toggle("Enable Visual Analytics", value=True)
         st.divider()
-        if engine.matrix is not None:
-            st.success(f"Index Ready: {len(engine.corpus)} Rows")
-            st.info(f"Loaded Features: {engine.matrix.shape[1]}")
+        if engine.full_data is not None:
+            st.success("Database: Active")
         else:
-            st.warning("Index Offline")
+            st.warning("Database: Offline")
 
-    if mode == "Intelligence Portal":
-        if engine.matrix is None:
-            st.info("Please upload data in 'Knowledge Management' to begin.")
+    if mode == "Data Analysis":
+        if engine.full_data is None:
+            st.info("👋 Welcome. Please navigate to 'Upload & Process' to synchronize your healthcare datasets.")
         else:
-            q = st.text_input("Consult Dataset:", placeholder="e.g. show a scatter plot of bmi vs avg_glucose_level")
+            query = st.text_input("Consult Intelligence Engine:", placeholder="e.g. Compare total deaths by WHO Region")
 
-            # Dynamic Record Counting in Button Message
-            total_records = len(engine.corpus)
-            btn_label = f"Generate Comprehensive Analysis ({total_records} records)"
+            if st.button("Run Intelligence Analysis") and query:
+                with st.spinner("Analyzing dataset..."):
+                    ans, sources = engine.generate_response(query)
+                    viz_data = parse_viz(ans)
+                    clean_text = ans.split("```json")[0].strip()
 
-            if st.button(btn_label) and q:
-                with st.spinner(f"Analyzing {total_records} records..."):
-                    ans, sources = engine.generate_response(q)
-                    viz_config = parse_viz_request(ans)
-                    clean_ans = ans.split("```json")[0].strip()
+                    if show_viz and viz_data:
+                        col1, col2 = st.columns([1, 1.4])
+                        with col1:
+                            st.markdown("### 🤖 Clinical Analysis")
+                            st.info(clean_text)
+                        with col2:
+                            st.markdown("### 📊 Automated Visualization")
+                            key = viz_data.get("data_key")
+                            v_type = viz_data.get("type", "bar")
 
-                    if enable_viz and viz_config and viz_config.get("visualize"):
-                        c1, c2 = st.columns([1, 1.2])
-                        with c1:
-                            st.markdown("### 🤖 Clinical Summary")
-                            st.info(clean_ans)
-                        with c2:
-                            st.markdown("### 📊 Dataset Visualization")
-                            fig = render_chart(viz_config, engine)
-                            if fig:
+                            if key in engine.full_data.columns:
+                                fig, ax = plt.subplots(figsize=(10, 6))
+                                # Get top 12 categories for clarity
+                                data = engine.full_data[key].value_counts().head(12)
+
+                                if v_type == "pie":
+                                    ax.pie(data, labels=data.index, autopct='%1.1f%%', startangle=140,
+                                           colors=sns.color_palette("viridis", len(data)))
+                                else:
+                                    sns.barplot(x=data.index, y=data.values, ax=ax, palette="magma")
+                                    plt.xticks(rotation=45, ha='right')
+
+                                ax.set_title(f"Global Distribution: {key}", fontsize=14, pad=15)
                                 st.pyplot(fig)
                             else:
-                                st.warning("Selected columns or data types don't support this chart.")
+                                st.error(f"Visualization metadata error: Key '{key}' not found.")
                     else:
-                        st.markdown("### 🤖 Clinical Summary")
-                        st.info(clean_ans)
+                        st.markdown("### 🤖 Clinical Analysis")
+                        st.info(clean_ans if 'clean_ans' in locals() else clean_text)
 
                     if sources:
-                        with st.expander("Evidence Sources"):
+                        with st.expander("Grounded Evidence (Raw Dataset Samples)"):
                             for s in sources:
-                                st.write(f"Source: {s['source']} | Score: {s['score']:.2f}")
+                                st.markdown(f"**Source File: {s['source']}**")
                                 st.code(s['text'])
 
-    elif mode == "Knowledge Management":
-        st.header("📂 Data Ingestion")
-        files = st.file_uploader("Upload CSV/TXT", accept_multiple_files=True)
-        if st.button("🚀 Process Full Dataset") and files:
-            docs, names, all_dfs = [], [], []
-            for f in files:
+    elif mode == "Upload & Process":
+        st.header("Knowledge Management")
+        uploaded_files = st.file_uploader("Upload Healthcare Datasets (CSV)", accept_multiple_files=True)
+        if st.button("🚀 Synchronize & Map Database") and uploaded_files:
+            docs, names, dfs = [], [], []
+            for f in uploaded_files:
                 if f.name.endswith('.csv'):
                     df = pd.read_csv(f)
-                    all_dfs.append(df)
-                    df.columns = [str(c).lower().strip() for c in df.columns]
-                    for _, row in df.iterrows():
-                        docs.append(" | ".join([f"{c}: {v}" for c, v in row.items()]))
+                    dfs.append(df)
+                    # Convert everything to string for indexing but keep original for processing
+                    df_str = df.astype(str)
+                    for _, row in df_str.iterrows():
+                        docs.append(" | ".join([f"{c}: {v}" for c, v in row.to_dict().items()]))
                         names.append(f.name)
-                else:
-                    docs.append(f.read().decode())
-                    names.append(f.name)
 
-            if all_dfs:
-                full_df = pd.concat(all_dfs)
-                with st.spinner(f"Synchronizing {len(full_df)} records..."):
+            if dfs:
+                full_df = pd.concat(dfs)
+                with st.spinner("Mapping records for reasoning..."):
                     engine.fit(docs, names, df_context=full_df)
                     st.cache_resource.clear()
-                    st.success("Training complete. System is now fully data-aware.")
+                    st.success("Synchronization complete.")
                     st.rerun()
 
-        if st.button("🗑️ Reset System"):
+        if st.button("🗑️ Reset All Training Data"):
             shutil.rmtree(DATA_DIR, ignore_errors=True)
             shutil.rmtree(STORAGE_DIR, ignore_errors=True)
             st.cache_resource.clear()
