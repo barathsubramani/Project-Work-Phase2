@@ -10,7 +10,7 @@ from engine import PublicHealthMLEngine
 # Config
 st.set_page_config(page_title="Public Health AI-RAG", layout="wide", page_icon="📈")
 DATA_DIR, STORAGE_DIR = "./data", "./storage"
-GROQ_API_KEY = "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"
+GROQ_API_KEY = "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"
 
 for d in [DATA_DIR, STORAGE_DIR]:
     if not os.path.exists(d): os.makedirs(d)
