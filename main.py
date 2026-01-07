@@ -15,10 +15,15 @@ DATA_DIR, STORAGE_DIR = "./data", "./storage"
 for d in [DATA_DIR, STORAGE_DIR]:
     if not os.path.exists(d): os.makedirs(d)
 
+# Use session state to store API key so it persists
+if "groq_api_key" not in st.session_state:
+    st.session_state.groq_api_key = ""
+
 
 @st.cache_resource
-def get_engine():
-    e = GeneralRAGEngine()
+def get_engine(api_key):
+    # Re-cache when API key changes
+    e = GeneralRAGEngine(api_key=api_key)
     e.load()
     return e
 
@@ -36,12 +41,29 @@ def extract_pdf_text(file):
 
 def main():
     st.title("🛡️ AI Powered RAG Framework - Easy Retrieval!")
-    engine = get_engine()
+
+    # Initialize engine with session state API key
+    engine = get_engine(st.session_state.groq_api_key)
 
     with st.sidebar:
-        st.header("Control Panel")
-        mode = st.radio("Navigation", ["Intelligence Analysis", "Knowledge Hub"])
+        st.header("⚙️ Configuration")
+
+        # API Key input in sidebar
+        new_key = st.text_input(
+            "GroqCloud API Key",
+            value=st.session_state.groq_api_key,
+            type="password",
+            help="Required for advanced reasoning and summarization."
+        )
+        if new_key != st.session_state.groq_api_key:
+            st.session_state.groq_api_key = new_key
+            st.rerun()
+
         st.divider()
+        st.header("🧭 Navigation")
+        mode = st.radio("Select View", ["Intelligence Analysis", "Knowledge Hub"])
+        st.divider()
+
         if engine.corpus:
             st.success(f"System Ready: {len(engine.corpus)} Data Chunks Sync'd")
         else:
@@ -52,11 +74,13 @@ def main():
             st.info("👋 Welcome. Please navigate to 'Knowledge Hub' to synchronize your CSV, PDF, or TXT data sources.")
         else:
             query = st.text_input("Consult RAG Framework:",
-                                  placeholder="e.g., 'Countries whose WHO region is South-East Asia' or 'Summarize the PDF'...")
+                                  placeholder="e.g., 'Summarize the entire dataset' or 'How many records have bmi > 30?'...")
 
             if st.button("Generate Intelligence Output") and query:
-                with st.spinner("Executing multi-record query..."):
+                with st.spinner("Executing logic and reasoning engine..."):
+                    # The generate_response now handles both deterministic and LLM logic
                     ans, sources = engine.generate_response(query)
+
                     st.markdown("### 🤖 Engine Response")
                     st.info(ans)
 
@@ -67,7 +91,9 @@ def main():
                                 st.code(s['text'][:600] + "...")
 
     elif mode == "Knowledge Hub":
-        st.header("Knowledge Base Synchronization")
+        st.header("📥 Knowledge Base Synchronization")
+        st.markdown("Upload your datasets and documents to index them into the local vector store.")
+
         uploaded_files = st.file_uploader("Upload Data Sources (CSV, PDF, TXT)", type=["csv", "pdf", "txt"],
                                           accept_multiple_files=True)
 
@@ -94,7 +120,8 @@ def main():
 
             if docs:
                 full_df = pd.concat(dfs) if dfs else None
-                with st.spinner("Encoding framework assets..."):
+                with st.spinner("Encoding framework assets into vector space..."):
+                    # We pass the current API key to the fit process if needed
                     engine.fit(docs, names, df_context=full_df)
                     st.cache_resource.clear()
                     st.success("Framework synchronization complete.")
