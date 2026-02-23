@@ -41,257 +41,206 @@ class GeneralRAGEngine:
         except:
             self.stop_words = set()
 
+    def _normalize_name(self, name):
+        """Normalizes column names for fuzzy matching (e.g. 'Country/Region' -> 'country region')."""
+        return re.sub(r'[^a-zA-Z0-9\s]', ' ', str(name).lower()).strip()
+
+    def _extract_numeric_part(self, series):
+        """Extracts numerical values from mixed strings like '143 min' or '$100M'."""
+        return pd.to_numeric(series.astype(str).str.replace(',', '').str.extract(r'(\d+\.?\d*)', expand=False),
+                             errors='coerce')
+
     def generate_global_stats(self, df: pd.DataFrame):
-        """Generates statistical profile for structured data analysis."""
+        """Analyzes dataset schema dynamically."""
         self.full_data = df
         stats_dict = {
             "total_records": len(df),
             "categorical": {},
             "numerical": {},
-            "columns": list(df.columns)
+            "columns": list(df.columns),
+            "norm_cols": {self._normalize_name(c): c for c in df.columns},
+            "primary_id": None
         }
 
         for col in df.columns:
-            if df[col].dtype == object or df[col].dtype.name == 'category':
-                stats_dict["categorical"][col] = df[col].value_counts().to_dict()
-            elif df[col].dtype in [np.int64, np.float64]:
-                unique_vals = set(df[col].dropna().unique())
-                if unique_vals.issubset({0, 1}):
-                    stats_dict["categorical"][col] = {
-                        "Positive/True/1": int(df[col].sum()),
-                        "Negative/False/0": int(len(df) - df[col].sum())
-                    }
-                else:
-                    stats_dict["numerical"][col] = {
-                        "average": float(df[col].mean()),
-                        "max": float(df[col].max()),
-                        "min": float(df[col].min()),
-                        "sum": float(df[col].sum())
-                    }
+            # 1. Detect Numerical / Dirty Numerical
+            if df[col].dtype in [np.int64, np.float64]:
+                stats_dict["numerical"][col] = {"is_dirty": False}
+            else:
+                cleaned = self._extract_numeric_part(df[col])
+                if cleaned.notna().sum() > len(df) * 0.4:
+                    stats_dict["numerical"][col] = {"is_dirty": True}
+
+            # 2. Detect Categorical Filters
+            unique_count = df[col].nunique()
+            if (df[col].dtype == object or df[col].dtype.name == 'category') and unique_count < 200:
+                stats_dict["categorical"][col] = df[col].astype(str).str.strip().unique().tolist()
+
+        # 3. Detect Primary ID
+        id_keywords = ["title", "name", "id", "country", "region", "series"]
+        best_col = df.columns[0]
+        for col in df.columns:
+            if any(k in col.lower() for k in id_keywords) and df[col].nunique() > len(df) * 0.4:
+                best_col = col
+                break
+        stats_dict["primary_id"] = best_col
         self.global_stats = stats_dict
 
     def fit(self, documents: list, filenames: list, df_context: pd.DataFrame = None):
-        """Indexes documents and structured data for retrieval."""
         if not documents: return
         self.corpus = [str(d).lower() for d in documents]
         self.metadata = filenames
         self.matrix = self.vectorizer.fit_transform(self.corpus)
         if df_context is not None:
             self.generate_global_stats(df_context)
-        else:
-            self.global_stats = {"total_records": 0, "columns": []}
-            self.full_data = None
 
-        if not os.path.exists(self.model_dir):
-            os.makedirs(self.model_dir)
+        if not os.path.exists(self.model_dir): os.makedirs(self.model_dir)
         with open(os.path.join(self.model_dir, "engine.pkl"), "wb") as f:
-            pickle.dump({
-                "v": self.vectorizer,
-                "c": self.corpus,
-                "m": self.metadata,
-                "mx": self.matrix,
-                "gs": self.global_stats,
-                "fd": self.full_data
-            }, f)
+            pickle.dump(
+                {"v": self.vectorizer, "c": self.corpus, "m": self.metadata, "mx": self.matrix, "gs": self.global_stats,
+                 "fd": self.full_data}, f)
 
     def load(self):
-        """Loads persisted engine state."""
         path = os.path.join(self.model_dir, "engine.pkl")
         if os.path.exists(path):
             try:
                 with open(path, "rb") as f:
                     data = pickle.load(f)
-                    self.vectorizer = data["v"]
-                    self.corpus = data["c"]
-                    self.metadata = data["m"]
-                    self.matrix = data["mx"]
-                    self.global_stats = data.get("gs", {})
-                    self.full_data = data.get("fd", None)
+                    self.vectorizer, self.corpus, self.metadata, self.matrix = data["v"], data["c"], data["m"], data[
+                        "mx"]
+                    self.global_stats, self.full_data = data.get("gs", {}), data.get("fd", None)
                 return True
             except:
                 return False
         return False
 
-    def retrieve(self, query: str, top_k: int = 15):
-        """Performs semantic retrieval based on cosine similarity."""
+    def retrieve(self, query: str, top_k: int = 10):
         if self.matrix is None or not self.corpus: return []
         q_vec = self.vectorizer.transform([query.lower()])
         sims = cosine_similarity(q_vec, self.matrix).flatten()
         results = []
         for i, score in enumerate(sims):
-            if score > 0:
+            if score > 0.1:
                 results.append({"text": self.corpus[i], "source": self.metadata[i], "score": float(score)})
         return sorted(results, key=lambda x: x['score'], reverse=True)[:top_k]
 
     def _call_llm(self, system_prompt: str, user_prompt: str):
-        """Calls GroqCloud API with exponential backoff retry logic."""
-        if not self.api_key:
-            return "Notice: Groq API Key not found. Please provide one in the sidebar for advanced dataset summarization and reasoning."
-
+        if not self.api_key: return "Please provide an API key in the sidebar for AI reasoning."
         url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json"
-        }
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         payload = {
-            "model": "llama-3.3-70b-versatile",
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "temperature": 0.2
+            "model": "llama-3.1-70b-versatile",
+            "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            "temperature": 0.1
         }
-
-        for i in range(5):
-            try:
-                response = requests.post(url, headers=headers, json=payload, timeout=30)
-                if response.status_code == 200:
-                    return response.json()['choices'][0]['message']['content']
-                elif response.status_code == 429:  # Rate limit
-                    time.sleep(2 ** i)
-                    continue
-                else:
-                    return f"API Error: Status {response.status_code} - {response.text}"
-            except Exception as e:
-                time.sleep(2 ** i)
-                if i == 4:
-                    return f"Connection Error: {str(e)}"
-        return "Failed to connect to GroqCloud after several attempts."
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=25)
+            return response.json()['choices'][0]['message'][
+                'content'] if response.status_code == 200 else f"Error {response.status_code}"
+        except:
+            return "Reasoning engine offline."
 
     def _execute_sql_logic(self, query: str):
-        """Performs precise filtering, extrema detection, and counting logic."""
+        """Advanced logic for column recognition and numerical operations."""
         if self.full_data is None: return None, ""
         df = self.full_data.copy()
-        q = query.lower()
-        conditions = []
-        target_val_col = None
+        q_norm = self._normalize_name(query)
+        conditions, target_col, viz_config = [], None, None
 
-        categorical_map = self.global_stats.get("categorical", {})
-        for col, counts in categorical_map.items():
-            for val in counts.keys():
-                val_str = str(val).lower()
-                if re.search(rf"\b{re.escape(val_str)}\b", q):
-                    df = df[df[col].astype(str).str.lower() == val_str]
-                    conditions.append(f"{col} == '{val}'")
-                    break
+        norm_map = self.global_stats.get("norm_cols", {})
+        # Sort keys by length to match 'Star1' before 'Star'
+        sorted_norm_keys = sorted(norm_map.keys(), key=len, reverse=True)
 
-        all_cols = sorted(self.full_data.columns, key=len, reverse=True)
-        numerical_cols = [c for c in all_cols if c in self.global_stats.get("numerical", {})]
+        # 1. Identify Explicit Columns in Query
+        mentioned_cols = []
+        for n_col in sorted_norm_keys:
+            if re.search(rf"\b{re.escape(n_col)}\b", q_norm):
+                mentioned_cols.append(norm_map[n_col])
 
-        for col in numerical_cols:
-            if re.search(rf"\b{re.escape(col.lower())}\b", q):
-                target_val_col = col
-                break
+        # 2. Filtering Logic
+        cat_map = self.global_stats.get("categorical", {})
+        handled_vals = set()
 
-        for col in numerical_cols:
-            pattern = rf"\b{re.escape(col.lower())}\b\s*(?:is|has|have|equal to|:)?\s*(above|below|greater than|less than|over|under|equal to|is)?\s*(\d+\.?\d*)"
-            match = re.search(pattern, q)
-            if match:
-                op_raw, val_str = match.groups()
-                val = float(val_str)
-                op = op_raw.lower() if op_raw else "is"
+        # Search Phase: Priority to mentioned columns
+        search_cols = mentioned_cols + [c for c in cat_map if c not in mentioned_cols]
+        for col in search_cols:
+            if col in cat_map:
+                vals = sorted(cat_map[col], key=len, reverse=True)
+                for val in vals:
+                    v_low = str(val).lower().strip()
+                    if v_low and v_low not in handled_vals and re.search(rf"\b{re.escape(v_low)}\b", q_norm):
+                        # Verify column anchoring if column was mentioned
+                        if col in mentioned_cols or not any(
+                                v_low in cat_map[mc] for mc in mentioned_cols if mc in cat_map):
+                            df = df[df[col].astype(str).str.lower().str.strip() == v_low]
+                            conditions.append(f"{col} is {val}")
+                            handled_vals.add(v_low)
+                            break
 
-                if op in ["above", "greater than", "over"]:
-                    df = df[df[col] > val]
-                elif op in ["below", "less than", "under"]:
-                    df = df[df[col] < val]
-                else:
-                    if df[col].dtype == float or df[col].dtype == np.float64:
-                        df = df[np.isclose(df[col], val, atol=0.01)]
+        # 3. Numeric & Extrema Detection
+        num_map = self.global_stats.get("numerical", {})
+        for n_col in sorted_norm_keys:
+            col = norm_map[n_col]
+            if col in num_map:
+                is_dirty = num_map[col].get("is_dirty", False)
+                # Extrema: 'highest runtime', 'longest movie'
+                if re.search(rf"(highest|max|longest|lowest|min|shortest)\s+{re.escape(n_col)}", q_norm):
+                    asc = any(x in q_norm for x in ["lowest", "min", "shortest"])
+                    t_series = self._extract_numeric_part(df[col]) if is_dirty else df[col]
+                    df = df.iloc[t_series.sort_values(ascending=asc).index].head(1)
+                    conditions.append(f"{col} is extreme")
+                    target_col = col
+                # Comparisons: 'runtime above 150', 'gross > 1000000'
+                match = re.search(rf"{re.escape(n_col)}\s*(?:is|above|below|greater|less|>|<)?\s*(\d+\.?\d*)", q_norm)
+                if match:
+                    val = float(match.group(1))
+                    t_series = self._extract_numeric_part(df[col]) if is_dirty else df[col]
+                    if any(x in q_norm for x in ["above", "greater", ">"]):
+                        df = df[t_series > val]
+                    elif any(x in q_norm for x in ["below", "less", "<"]):
+                        df = df[t_series < val]
                     else:
-                        df = df[df[col] == int(val)]
-                conditions.append(f"{col} {op} {val}")
+                        df = df[t_series == val]
+                    conditions.append(f"{col} filter")
 
-        extrema_patterns = [
-            (r'(highest|maximum|max|top|most)\s+(?:of|in|for|number of)?\s*(\w+(?:\s+\w+)?)', False),
-            (r'(lowest|minimum|min|bottom|least)\s+(?:of|in|for|number of)?\s*(\w+(?:\s+\w+)?)', True)
-        ]
-        sorted_col = None
-        for pattern, ascending in extrema_patterns:
-            match = re.search(pattern, q)
-            if match:
-                kind, col_hint = match.groups()
-                target_col = next(
-                    (c for c in all_cols if c.lower() in col_hint.lower() or col_hint.lower() in c.lower()), None)
-                if target_col and target_col in self.global_stats.get("numerical", {}):
-                    df = df.sort_values(by=target_col, ascending=ascending).head(1)
-                    conditions.append(f"{target_col} is {kind}")
-                    sorted_col = target_col
-                    break
+        # 4. Target Attribute & Viz Detection
+        for col in mentioned_cols:
+            target_col = col
+            if any(x in query.lower() for x in ["chart", "plot", "visualize", "graph"]):
+                viz_config = {"visualize": True, "type": "pie" if "pie" in query.lower() else "bar", "data_key": col}
 
-        id_keywords = ["id", "key", "name", "code", "index", "country", "region", "title", "label"]
-        id_col = next((c for c in all_cols if any(x in c.lower() for x in id_keywords)), self.full_data.columns[0])
+        if len(df) == len(self.full_data) and not conditions and not viz_config: return None, ""
 
-        if len(df) == len(self.full_data): return None, ""
-
-        meta_info = ""
-        if sorted_col:
-            meta_info = f" | SortCol: {sorted_col}"
-        elif target_val_col:
-            meta_info = f" | TargetCol: {target_val_col}"
-
-        return df, f"Filter: {' AND '.join(conditions)} | ID: {id_col}{meta_info}"
+        id_col = self.global_stats.get("primary_id", df.columns[0])
+        res_meta = f"ID:{id_col}|TARGET:{target_col}"
+        if viz_config: res_meta += f"|VIZ:{json.dumps(viz_config)}"
+        return df, res_meta
 
     def generate_response(self, query: str):
-        """Unified RAG + SQL + NLP Engine with LLM Reasoning."""
-        q_lower = query.lower()
-
-        # Word count analysis remains deterministic for performance
-        if any(word in q_lower for word in ["word count", "how many words"]):
-            total_words = sum([len(word_tokenize(t)) for t in self.corpus])
-            return f"**Word Count Analysis**\n\nTotal words: **{total_words:,}**", []
-
-        # Structured Data Logic (Exact Lookups)
+        """Unified response generator."""
         if self.full_data is not None:
-            filtered_df, filter_msg = self._execute_sql_logic(query)
+            filtered_df, meta = self._execute_sql_logic(query)
             if filtered_df is not None:
-                parts = filter_msg.split(" | ")
-                clean_cond = parts[0]
-                id_col = next((c for c in filtered_df.columns if
-                               any(x in c.lower() for x in ["id", "key", "name", "code", "index", "country"])),
-                              self.full_data.columns[0])
+                id_col = meta.split("ID:")[1].split("|")[0]
+                t_col = meta.split("TARGET:")[1].split("|")[0]
+                viz_json = meta.split("VIZ:")[1] if "VIZ:" in meta else None
 
-                if any(x in q_lower for x in ["how many", "count of", "number of"]):
-                    count = len(filtered_df)
-                    return f"**Quantitative Analysis**\n{clean_cond}\n\nThere are **{count:,}** records matching your criteria.", []
+                # Attribute request (Overview of Inception)
+                if t_col != 'None' and len(filtered_df) == 1:
+                    val, identity = filtered_df.iloc[0][t_col], filtered_df.iloc[0][id_col]
+                    ans = f"**{t_col} for {identity}**\n\n{val}"
+                # Count request
+                elif any(x in query.lower() for x in ["how many", "count"]):
+                    ans = f"There are **{len(filtered_df):,}** records matching your criteria."
+                # List request
+                else:
+                    ids = filtered_df[id_col].astype(str).tolist()
+                    ans = f"Found **{len(ids)}** records:\n" + "\n".join([f"- {i}" for i in ids[:60]])
 
-                if any(x in q_lower for x in ["entire row", "full details", "everything"]):
-                    if not filtered_df.empty:
-                        row_data = filtered_df.iloc[0].to_dict()
-                        ans = "\n".join([f"- **{k}**: {v}" for k, v in row_data.items()])
-                        return f"**Full Data Retrieval**\n{clean_cond}\n\n{ans}", []
+                if viz_json: ans += f"\n\n```json\n{viz_json}\n```"
+                return ans, []
 
-                if "TargetCol:" in filter_msg and not filtered_df.empty:
-                    t_col = filter_msg.split("TargetCol: ")[1].strip()
-                    val = filtered_df.iloc[0][t_col]
-                    identity = filtered_df.iloc[0][id_col]
-                    return f"**Data Query Result**\n{clean_cond}\n\nThe value for **{t_col}** of **{identity}** is **{val}**.", []
-
-                count = len(filtered_df)
-                ids = filtered_df[id_col].astype(str).tolist()
-                return f"**Framework Logic Result**\n{clean_cond}\n\nFound **{count}** records: " + ", ".join(
-                    ids[:50]), []
-
-        # RAG / Complex Prompting Logic using Groq LLM
         context = self.retrieve(query)
-        context_text = "\n\n".join([f"Source: {c['source']}\nContent: {c['text']}" for c in context])
-        stats_summary = json.dumps(self.global_stats,
-                                   indent=2) if self.global_stats else "No structured data statistics available."
-
-        system_prompt = f"""You are a highly intelligent AI-Powered RAG Framework. 
-Your goal is to answer the user's query based on the provided context and dataset statistics.
-
-DATASET STATISTICS SUMMARY:
-{stats_summary}
-
-RELEVANT CONTEXT CHUNKS:
-{context_text}
-
-INSTRUCTIONS:
-1. If the user asks for a summary of the dataset, combine information from the Statistics Summary and Context Chunks.
-2. If the user asks a general question, use the context to provide a grounded, factual answer.
-3. Be professional, concise, and accurate. 
-4. If you don't know the answer or the context is insufficient, state that clearly."""
-
-        response = self._call_llm(system_prompt, query)
-        return response, context
+        context_text = "\n\n".join([c['text'] for c in context])
+        sys_p = f"Columns: {self.global_stats.get('columns')}. Context: {context_text}"
+        return self._call_llm(sys_p, query), context
