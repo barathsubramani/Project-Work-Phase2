@@ -10,13 +10,13 @@ The AI-Powered Retrieval-Augmented Generation (RAG) Framework is an advanced sys
 
 ## Target Audience
 
-- Enterprise Legal & Compliance: For querying vast internal policy documents.
+- **Enterprise Legal & Compliance**: For querying vast internal policy documents.
 
-- Healthcare & Research: For retrieving specific medical literature or patient records.
+- **Healthcare & Research**: For retrieving specific medical literature or patient records.
 
-- Technical Support Teams: To provide instant, accurate answers from product manuals and documentation.
+- **Technical Support Teams**: To provide instant, accurate answers from product manuals and documentation.
 
-- Academic Institutions: For navigating large repositories of research papers.
+- **Academic Institutions**: For navigating large repositories of research papers.
 
 
 
@@ -40,25 +40,25 @@ Automated pipelines to process PDFs, Word documents, Markdown, and SQL data into
 
 ### Hardware Requirements
 
-Processor: Intel i7 / i9 or Apple M-Series (M1/M2/M3) for local inference.
+**Processor**: Intel i7 / i9 or Apple M-Series (M1/M2/M3) for local inference.
 
-GPU: NVIDIA RTX 3060 or higher (8GB+ VRAM) recommended for embedding generation and local LLM hosting.
+**GPU**: NVIDIA RTX 3060 or higher (8GB+ VRAM) recommended for embedding generation and local LLM hosting.
 
-Memory: 16–32 GB RAM.
+**Memory**: 16–32 GB RAM.
 
-Storage: NVMe SSD for fast vector index reading.
+**Storage**: NVMe SSD for fast vector index reading.
 
 ### Software Requirements
 
-Backend Language: Python 3.10+
+**Backend Language**: Python 3.10+
 
-LLM Frameworks: LangChain or LlamaIndex
+**LLM Frameworks**: LangChain or LlamaIndex
 
-Vector Database: Pinecone, Milvus, or ChromaDB
+**Vector Database**: Pinecone, Milvus, or ChromaDB
 
-Embedding Models: OpenAI (text-embedding-3) or HuggingFace (BGE/HuggingFaceEmbeddings)
+**Embedding Models**: OpenAI (text-embedding-3) or HuggingFace (BGE/HuggingFaceEmbeddings)
 
-Frontend: Streamlit or React.js (for user interface)
+**Frontend**: Streamlit or React.js (for user interface)
 
 
 
@@ -66,41 +66,41 @@ Frontend: Streamlit or React.js (for user interface)
 
 ## Methodology
 
-Requirement Analysis Define the domain (e.g., Medical, Legal) and identify the specific data formats to be indexed.
+**Requirement Analysis** Define the domain (e.g., Medical, Legal) and identify the specific data formats to be indexed.
 
-Data Pre-processing Clean and chunk raw data into manageable segments using recursive character splitting or semantic chunking.
+**Data Pre-processing** Clean and chunk raw data into manageable segments using recursive character splitting or semantic chunking.
 
-Embedding Generation Convert text chunks into numerical vectors using pre-trained transformer models.
+**Embedding Generation** Convert text chunks into numerical vectors using pre-trained transformer models.
 
-Vector Database Indexing Store vectors in a specialized database with metadata for efficient similarity searches.
+**Vector Database Indexing** Store vectors in a specialized database with metadata for efficient similarity searches.
 
-Retrieval Logic Implementation Apply "Top-K" retrieval and re-ranking algorithms to fetch the most relevant context for a user's prompt.
+**Retrieval Logic** Implementation Apply "Top-K" retrieval and re-ranking algorithms to fetch the most relevant context for a user's prompt.
 
-Prompt Engineering & Generation Construct specialized system prompts that instruct the LLM to use the retrieved context.
+**Prompt Engineering & Generation** Construct specialized system prompts that instruct the LLM to use the retrieved context.
 
-Evaluation & Fine-tuning Use RAGAS (RAG Assessment) metrics to evaluate faithfulness, relevance, and answer correctness.
+**Evaluation & Fine-tuning** Use RAGAS (RAG Assessment) metrics to evaluate faithfulness, relevance, and answer correctness.
 
-Deployment Containerize the application using Docker and deploy via cloud services (AWS/GCP).
+**Deployment** Containerize the application using Docker and deploy via cloud services (AWS/GCP).
 
 
 
 ## Core Implementation Logic
 
-Semantic Chunking: Logic to ensure that document splits happen at logical breaks (headings, paragraphs) to maintain context.
+**Semantic Chunking**: Logic to ensure that document splits happen at logical breaks (headings, paragraphs) to maintain context.
 
-Vector Similarity Search: Utilizing Cosine Similarity or Euclidean Distance to find the closest matches between a query embedding and the database.
+**Vector Similarity Search**: Utilizing Cosine Similarity or Euclidean Distance to find the closest matches between a query embedding and the database.
 
-Reranking Module: A secondary pass using a Cross-Encoder model to ensure the top retrieved results are most relevant to the query.
+**Reranking Module**: A secondary pass using a Cross-Encoder model to ensure the top retrieved results are most relevant to the query.
 
 
 
 ## Performance Metrics
 
-Context Relevance: 94%
+**Context Relevance**: 94%
 
-Answer Faithfulness: 97%
+**Answer Faithfulness**: 97%
 
-Retrieval Latency: < 500ms (for million-vector datasets) 
+**Retrieval Latency**: < 500ms (for million-vector datasets) 
 
 ### Key Inferences
 Minimal hallucinations through strict context grounding.
@@ -113,26 +113,26 @@ Scalable to millions of documents.
 
 ## Project Output & UI Description
 
-Knowledge Upload Center: A drag-and-drop interface for users to upload proprietary datasets (PDFs, TXT).
+**Knowledge Upload Center**: A drag-and-drop interface for users to upload proprietary datasets (PDFs, TXT).
 
-Query Workspace: A chat interface where users ask questions and receive answers with highlighted source citations.
+**Query Workspace**: A chat interface where users ask questions and receive answers with highlighted source citations.
 
-Metadata Explorer: A view showing exactly which parts of which documents were retrieved to form an answer.
+**Metadata Explorer**: A view showing exactly which parts of which documents were retrieved to form an answer.
 
-System Logs: Real-time tracking of embedding generation progress and query latency.
+**System Logs**: Real-time tracking of embedding generation progress and query latency.
 
-Admin Settings: Configuration for temperature settings, chunk sizes, and selection of different LLM models.
+**Admin Settings**: Configuration for temperature settings, chunk sizes, and selection of different LLM models.
 
 
 
 
 ## Future Work
 
-Agentic RAG: Implementing agents that can search the web if internal data is insufficient.
+**Agentic RAG**: Implementing agents that can search the web if internal data is insufficient.
 
-GraphRAG: Integrating Knowledge Graphs to understand complex relationships between entities in the data.
+**GraphRAG**: Integrating Knowledge Graphs to understand complex relationships between entities in the data.
 
-Local LLM Support: Optimizing for fully offline deployment using Ollama or vLLM for high-security environments.
+**Local LLM Support**: Optimizing for fully offline deployment using Ollama or vLLM for high-security environments.
 
 
 
